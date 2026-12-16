@@ -1,5 +1,5 @@
 name: media-studio
-version: 0.5.0
+version: 0.5.1
 description: "Media Studio — generative media workspace for Hermes Desktop: create panel, durable job queue, and library for image/video generation (fal + Krea)."
 author: "SHL0MS, Nous Research"
 # Both live surfaces are discovered elsewhere:
@@ -9,4 +9,11 @@ author: "SHL0MS, Nous Research"
 #   - frontend: the built plugin.js installed under
 #     ~/.hermes/desktop-plugins/media-studio/ (runtime plugin door)
 # This manifest exists so `hermes plugins enable media-studio` has a plugin
-# to resolve; register() is a no-op.
+# to resolve. register() adds the surfaces declared below:
+#   - the media_studio_generate agent tool (chat can queue generations), and
+#   - a post_tool_call hook that materializes chat-generated media into the
+#     library's watched cache dirs under the plugin's own hermes-home paths.
+provides_tools:
+  - media_studio_generate
+provides_hooks:
+  - post_tool_call
