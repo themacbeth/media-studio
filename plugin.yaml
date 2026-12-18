@@ -1,5 +1,5 @@
 name: media-studio
-version: 0.5.1
+version: 0.6.0
 description: "Media Studio — generative media workspace for Hermes Desktop: create panel, durable job queue, and library for image/video generation (fal + Krea)."
 author: "SHL0MS, Nous Research"
 # Both live surfaces are discovered elsewhere:

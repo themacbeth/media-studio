@@ -491,7 +491,36 @@ import { useCallback, useEffect, useMemo as useMemo2, useRef, useState } from "r
 
 // desktop/src/attach.ts
 var IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif"];
+var VIDEO_REF_EXTS = ["mp4", "webm", "mov"];
+var AUDIO_REF_EXTS = ["mp3", "wav", "m4a", "aac", "ogg"];
 var ACCEPT_ATTR = IMAGE_EXTS.map((ext) => `.${ext}`).join(",");
+function pathExt(path) {
+  return String(path).split("?")[0].split(".").pop()?.toLowerCase() ?? "";
+}
+function isVideoRefPath(path) {
+  return VIDEO_REF_EXTS.includes(pathExt(path));
+}
+function isAudioRefPath(path) {
+  return AUDIO_REF_EXTS.includes(pathExt(path));
+}
+function modelAcceptsVideoRefs(model) {
+  return model?.supports?.video_references === true;
+}
+function modelAcceptsAudioRefs(model) {
+  return model?.supports?.audio_references === true;
+}
+function isAcceptedRefPath(model, path) {
+  if (isAcceptedImagePath(path)) {
+    return true;
+  }
+  if (isVideoRefPath(path)) {
+    return modelAcceptsVideoRefs(model);
+  }
+  if (isAudioRefPath(path)) {
+    return modelAcceptsAudioRefs(model);
+  }
+  return false;
+}
 var HERMES_PATHS_MIME = "application/x-hermes-paths";
 function isAcceptedImagePath(path) {
   const ext = path.split("?")[0].split(".").pop()?.toLowerCase() ?? "";
@@ -1199,7 +1228,7 @@ var CreatePanel = ({
     }
   }, [acceptsKeyframes, acceptsReferences, imageMode, model, onImageMode]);
   const takeValidated = useCallback(
-    (path) => {
+    (path, kind) => {
       if (!path) {
         return null;
       }
@@ -1207,6 +1236,13 @@ var CreatePanel = ({
       if (issue === "model") {
         host.notify({ kind: "warning", message: k.attachNotSupported(model?.display ?? "") });
         return null;
+      }
+      if (kind === "references") {
+        if (!isAcceptedRefPath(model, path)) {
+          host.notify({ kind: "warning", message: k.attachBadType(path.split("/").pop() ?? path) });
+          return null;
+        }
+        return path;
       }
       if (issue === "type") {
         host.notify({ kind: "warning", message: k.attachBadType(path.split("/").pop() ?? path) });
@@ -1238,7 +1274,7 @@ var CreatePanel = ({
     (paths) => {
       const next = [...references];
       for (const path of paths) {
-        const valid = takeValidated(path);
+        const valid = takeValidated(path, "references");
         if (!valid || next.includes(valid)) {
           continue;
         }
@@ -1380,7 +1416,23 @@ var CreatePanel = ({
       params.image_mode = imageMode;
     }
     if (imageMode === "references" && acceptsReferences && references.length) {
-      params.image_urls = references;
+      const imageRefs = [], videoRefs = [], audioRefs = [];
+      for (const item of references) {
+        if (isVideoRefPath(item)) videoRefs.push(item);
+        else if (isAudioRefPath(item)) audioRefs.push(item);
+        else imageRefs.push(item);
+      }
+      if (imageRefs.length) {
+        params.image_urls = imageRefs;
+      } else {
+        delete params.image_urls;
+      }
+      if (videoRefs.length) {
+        params.video_urls = videoRefs;
+      }
+      if (audioRefs.length) {
+        params.audio_urls = audioRefs;
+      }
       if (isKreaModel) {
         const strengths = {};
         for (const ref of references) {
@@ -1430,7 +1482,13 @@ var CreatePanel = ({
     /* @__PURE__ */ jsx(
       "input",
       {
-        accept: ACCEPT_ATTR,
+        accept: pickTarget.current === "references" && model
+          ? [
+              ...IMAGE_EXTS,
+              ...(modelAcceptsVideoRefs(model) ? VIDEO_REF_EXTS : []),
+              ...(modelAcceptsAudioRefs(model) ? AUDIO_REF_EXTS : [])
+            ].map((ext) => `.${ext}`).join(",")
+          : ACCEPT_ATTR,
         className: "hidden",
         multiple: true,
         onChange: (event) => {
@@ -1519,7 +1577,7 @@ var CreatePanel = ({
               }, 0);
             },
             children: [
-              /* @__PURE__ */ jsx(Tip, { label: tag, children: /* @__PURE__ */ jsx("div", { className: "size-16 overflow-hidden rounded-md", children: /* @__PURE__ */ jsx(Thumb, { alt: tag, className: "size-16 rounded-md object-cover", path }) }) }),
+              /* @__PURE__ */ jsx(Tip, { label: tag, children: /* @__PURE__ */ jsx("div", { className: "size-16 overflow-hidden rounded-md", children: isAcceptedImagePath(path) ? /* @__PURE__ */ jsx(Thumb, { alt: tag, className: "size-16 rounded-md object-cover", path }) : /* @__PURE__ */ jsx("div", { className: "grid size-16 place-items-center rounded-md bg-(--ui-bg-tertiary) text-[0.6875rem] font-semibold uppercase tracking-wide text-(--ui-text-secondary)", children: pathExt(path) }) }) }),
               /* @__PURE__ */ jsx("span", { className: "pointer-events-none absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-center text-[0.5625rem] text-white opacity-0 group-hover:opacity-100", children: tag }),
               /* @__PURE__ */ jsx("div", { className: "absolute right-0 top-0 opacity-0 group-hover:opacity-100", children: /* @__PURE__ */ jsx(Tip, { label: k.removeReference, children: /* @__PURE__ */ jsx(Button, { onClick: (event) => {
                 event.stopPropagation();
@@ -2272,7 +2330,13 @@ var MediaStudioPage = () => {
   const onSendToChat = canAttachToComposer(host) ? sendToChat : null;
   const onUseAsInput = useCallback((job) => {
     const path = job.result_paths[0];
-    if (!path || !isAcceptedImagePath(path)) {
+    if (!path) {
+      return;
+    }
+    if (imageMode === "references" && !isAcceptedRefPath(model, path)) {
+      return;
+    }
+    if (imageMode !== "references" && !isAcceptedImagePath(path)) {
       return;
     }
     if (imageMode === "references") {
@@ -2285,7 +2349,7 @@ var MediaStudioPage = () => {
       setStartImage(path);
     }
     window.scrollTo({ behavior: "smooth", top: 0 });
-  }, [endImage, imageMode, startImage]);
+  }, [endImage, imageMode, model, startImage]);
   return /* @__PURE__ */ jsxs("div", { className: "mx-auto flex h-full max-w-5xl flex-col gap-4 overflow-hidden p-4", children: [
     /* @__PURE__ */ jsx("header", { className: "flex items-center justify-between", children: /* @__PURE__ */ jsx("h1", { className: "text-[0.9375rem] font-medium", children: k.title }) }),
     active.length > 0 && /* @__PURE__ */ jsxs("section", { className: "flex flex-col gap-2", children: [

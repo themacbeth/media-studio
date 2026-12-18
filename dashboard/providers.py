@@ -63,6 +63,62 @@ _MAX_INPUT_IMAGE_BYTES = 12 * 1024 * 1024
 _MAX_DATA_URI_TOTAL = 3_500_000
 _MAX_IMAGE_EDGE = 1280
 
+_VIDEO_URI_MIME = {
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".mov": "video/quicktime",
+}
+_AUDIO_URI_MIME = {
+    ".mp3": "audio/mpeg",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".ogg": "audio/ogg",
+}
+_MAX_VIDEO_REF_BYTES = 8_000_000
+_MAX_AUDIO_REF_BYTES = 12_000_000
+
+
+def _local_media_to_data_uri(path_str: str, mimes: Dict[str, str], max_bytes: int, what: str) -> str:
+    from pathlib import Path as _Path
+
+    path = _Path(path_str)
+    mime = mimes.get(path.suffix.lower())
+    if mime is None:
+        raise MediaProviderError(f"Unsupported {what} reference type: {path.suffix}")
+    if not path.is_file():
+        raise MediaProviderError(f"{what} reference not found: {path.name}")
+    raw = path.read_bytes()
+    if len(raw) > max_bytes:
+        raise MediaProviderError(f"{what} reference too large ({len(raw) // 1_000_000} MB > {max_bytes // 1_000_000} MB) — keep references small")
+    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+
+
+def normalize_media_list(value: Any, kind: str) -> List[str]:
+    """Like normalize_image_list but for video/audio refs (no downsampling)."""
+    if not value:
+        return []
+    items = [value] if isinstance(value, str) else list(value) if isinstance(value, (list, tuple)) else []
+    mimes = _VIDEO_URI_MIME if kind == "video" else _AUDIO_URI_MIME
+    budget = _MAX_VIDEO_REF_BYTES if kind == "video" else _MAX_AUDIO_REF_BYTES
+    out: List[str] = []
+    seen = set()
+    for item in items:
+        if isinstance(item, dict):
+            item = item.get("url")
+        if not item:
+            continue
+        text = str(item).strip()
+        if text.startswith(("http://", "https://", "data:")):
+            norm = text
+        else:
+            norm = _local_media_to_data_uri(text, mimes, budget, kind)
+        if norm not in seen:
+            seen.add(norm)
+            out.append(norm)
+    return out
+
+
 
 def _fit_local_image(path, max_bytes: int) -> tuple:
     """Downscale/re-encode a local still so its raw bytes fit max_bytes."""
@@ -669,6 +725,8 @@ FAL_VIDEO_MODELS: List[Dict[str, Any]] = [
         "image_endpoint": "bytedance/seedance-2.5/image-to-video",
         "reference_endpoint": "bytedance/seedance-2.5/reference-to-video",
         "reference_param": "image_urls",
+        "video_reference_param": "video_urls",
+        "audio_reference_param": "audio_urls",
         "end_image_param": "end_image_url",
         "duration_format": "str",
         "supports": {
@@ -679,13 +737,15 @@ FAL_VIDEO_MODELS: List[Dict[str, Any]] = [
             "image_url": True,
             "keyframes": True,
             "references": True,
+            "video_references": True,
+            "audio_references": True,
         },
         "max_references": 9,
         "aspect_ratios": ["auto", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
         "resolutions": ["480p", "720p"],
         "duration_min": 4,
         "duration_max": 30,
-        "note": "Latest Seedance; excellent motion.",
+        "note": "Latest Seedance; excellent motion. References (images / videos / audio) verified on the managed route 2026-12-16.",
     },
     {
         "id": "seedance-2.0",
@@ -1178,6 +1238,184 @@ FAL_VIDEO_MODELS: List[Dict[str, Any]] = [
         "duration_max": 15,
         "note": "Prompt-only H3 Max Low-Poly preset. Verified on the managed gateway 2026-11-04.",
     },
+    # ─── 2026-12-16 sixth pass: main's ship-list now also routed by the managed
+    # gateway. Every row verified today by managed submit->cancel probes on BOTH
+    # endpoints through FalAdapter (portal pricing 2xx accepted, jobs cancelled).
+    {
+        "id": "seedance-1.0-pro",
+        "display": "Seedance 1.0 Pro",
+        "modality": "video",
+        "tier": "quality",
+        "text_endpoint": "fal-ai/bytedance/seedance/v1/pro/text-to-video",
+        "image_endpoint": "fal-ai/bytedance/seedance/v1/pro/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "end_image_param": "end_image_url",
+        "supports": {"aspect_ratio": True, "resolution": True, "duration": True, "image_url": True, "keyframes": True},
+        "aspect_ratios": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        "resolutions": ["480p", "720p", "1080p"],
+        "duration_min": 2,
+        "duration_max": 12,
+        "note": "ByteDance. Silent clips, 2-12s, up to 1080p. Verified 2026-12-16.",
+    },
+    {
+        "id": "seedance-1.0-pro-fast",
+        "display": "Seedance 1.0 Pro Fast",
+        "modality": "video",
+        "tier": "fast",
+        "text_endpoint": "fal-ai/bytedance/seedance/v1/pro/fast/text-to-video",
+        "image_endpoint": "fal-ai/bytedance/seedance/v1/pro/fast/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "supports": {"aspect_ratio": True, "resolution": True, "duration": True, "image_url": True},
+        "aspect_ratios": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        "resolutions": ["480p", "720p", "1080p"],
+        "duration_min": 2,
+        "duration_max": 12,
+        "note": "ByteDance. Fast silent clips, 2-12s, up to 1080p. Verified 2026-12-16.",
+    },
+    {
+        "id": "seedance-2.0-fast",
+        "display": "Seedance 2.0 Fast",
+        "modality": "video",
+        "tier": "fast",
+        "text_endpoint": "bytedance/seedance-2.0/fast/text-to-video",
+        "image_endpoint": "bytedance/seedance-2.0/fast/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "end_image_param": "end_image_url",
+        "audio_param": "generate_audio",
+        "supports": {"aspect_ratio": True, "resolution": True, "duration": True, "image_url": True, "keyframes": True, "audio": True},
+        "aspect_ratios": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        "resolutions": ["480p", "720p"],
+        "duration_min": 4,
+        "duration_max": 15,
+        "note": "ByteDance. Faster Seedance 2.0 tier, audio + lip-sync, 4-15s, 480p/720p. Verified 2026-12-16.",
+    },
+    {
+        "id": "kling-v2.6-pro",
+        "display": "Kling 2.6 Pro",
+        "modality": "video",
+        "tier": "quality",
+        "text_endpoint": "fal-ai/kling-video/v2.6/pro/text-to-video",
+        "image_endpoint": "fal-ai/kling-video/v2.6/pro/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "supports": {"aspect_ratio": True, "duration": True, "negative_prompt": True, "image_url": True},
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
+        "durations": [5, 10],
+        "note": "Kuaishou. Native audio, 5 or 10s, negative prompts. Verified 2026-12-16.",
+    },
+    {
+        "id": "kling-o3",
+        "display": "Kling O3 (Standard)",
+        "modality": "video",
+        "tier": "quality",
+        "text_endpoint": "fal-ai/kling-video/o3/standard/text-to-video",
+        "image_endpoint": "fal-ai/kling-video/o3/standard/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "end_image_param": "end_image_url",
+        "audio_param": "generate_audio",
+        "supports": {"aspect_ratio": True, "duration": True, "image_url": True, "keyframes": True, "audio": True},
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
+        "duration_min": 3,
+        "duration_max": 15,
+        "note": "Kuaishou frontier. Multi-shot native storytelling, optional audio, 3-15s. Verified 2026-12-16.",
+    },
+    {
+        "id": "hailuo-02-pro",
+        "display": "Hailuo 02 Pro",
+        "modality": "video",
+        "tier": "quality",
+        "text_endpoint": "fal-ai/minimax/hailuo-02/pro/text-to-video",
+        "image_endpoint": "fal-ai/minimax/hailuo-02/pro/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "end_image_param": "end_image_url",
+        "supports": {"image_url": True, "keyframes": True},
+        "note": "MiniMax. 1080p, fixed length. Verified 2026-12-16.",
+    },
+    {
+        "id": "wan-2.5-preview",
+        "display": "Wan 2.5 Preview",
+        "modality": "video",
+        "tier": "fast",
+        "text_endpoint": "fal-ai/wan-25-preview/text-to-video",
+        "image_endpoint": "fal-ai/wan-25-preview/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "supports": {"aspect_ratio": True, "resolution": True, "duration": True, "image_url": True},
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
+        "resolutions": ["480p", "720p", "1080p"],
+        "durations": [5, 10],
+        "note": "Alibaba. 5 or 10s, 480p-1080p. Verified 2026-12-16.",
+    },
+    {
+        "id": "wan-2.7",
+        "display": "Wan 2.7",
+        "modality": "video",
+        "tier": "quality",
+        "text_endpoint": "fal-ai/wan/v2.7/text-to-video",
+        "image_endpoint": "fal-ai/wan/v2.7/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "audio_param": "generate_audio",
+        "supports": {"aspect_ratio": True, "resolution": True, "duration": True, "image_url": True, "audio": True},
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
+        "resolutions": ["480p", "720p", "1080p"],
+        "duration_min": 2,
+        "duration_max": 15,
+        "note": "Alibaba. 1080p, auto audio, multi-shot prompts, 2-15s. Verified 2026-12-16.",
+    },
+    {
+        "id": "wan-2.2-a14b",
+        "display": "Wan 2.2 A14B",
+        "modality": "video",
+        "tier": "fast",
+        "text_endpoint": "fal-ai/wan/v2.2-a14b/text-to-video",
+        "image_endpoint": "fal-ai/wan/v2.2-a14b/image-to-video",
+        "duration_format": "int",
+        "image_param": "start_image_url",
+        "supports": {"aspect_ratio": True, "resolution": True, "duration": True, "image_url": True},
+        "aspect_ratios": ["16:9", "9:16", "1:1"],
+        "resolutions": ["480p", "580p", "720p"],
+        "duration_min": 5,
+        "duration_max": 5,
+        "durations": [5],
+        "note": "Alibaba open weights. Short clips at 480p-720p. Verified 2026-12-16.",
+    },
+    {
+        "id": "luma-ray-3.2",
+        "display": "Luma Ray 3.2",
+        "modality": "video",
+        "tier": "fast",
+        "text_endpoint": "luma/agent/ray/v3.2/text-to-video",
+        "image_endpoint": "luma/agent/ray/v3.2/image-to-video",
+        "duration_format": "suffix",
+        "image_param": "start_image_url",
+        "end_image_param": "end_image_url",
+        "supports": {"aspect_ratio": True, "resolution": True, "duration": True, "image_url": True, "keyframes": True},
+        "aspect_ratios": ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+        "resolutions": ["540p", "720p", "1080p"],
+        "durations": [5, 10],
+        "note": "Luma. Cinematic silent clips, 5 or 10s, 540p-1080p, six aspects. Verified 2026-12-16.",
+    },
+    {
+        "id": "muse-video-2",
+        "display": "Muse Video 2",
+        "modality": "video",
+        "tier": "quality",
+        "text_endpoint": "meta/muse-video-2/text-to-video",
+        "image_endpoint": "meta/muse-video-2/image-to-video",
+        "duration_format": "int",
+        "image_param": "image_url",
+        "supports": {"duration": True, "image_url": True},
+        "durations": [5, 10],
+        "duration_min": 5,
+        "duration_max": 10,
+        "note": "Meta Muse Video 2. t2v + i2v at 5-10s verified; further knobs unprobed. Verified 2026-12-16.",
+    },
 ]
 
 # FLUX-style image_size presets keyed by the UI's aspect value.
@@ -1423,6 +1661,8 @@ class FalAdapter:
         supports = model.get("supports", {})
         prompt = str(params.get("prompt") or "").strip()
         refs = normalize_image_list(params.get("image_urls")) if supports.get("references") else []
+        video_refs = normalize_media_list(params.get("video_urls"), "video") if supports.get("video_references") else []
+        audio_refs = normalize_media_list(params.get("audio_urls"), "audio") if supports.get("audio_references") else []
         image_url = None
         if supports.get("image_url") or supports.get("keyframes"):
             image_url = normalize_image_input(params.get("image_url"))
@@ -1434,7 +1674,9 @@ class FalAdapter:
         max_refs = int(model.get("max_references") or 9)
         if len(refs) > max_refs:
             raise MediaProviderError(f"{model['display']} takes at most {max_refs} reference images")
-        if _image_required(model) and not image_url and not refs:
+        if len(video_refs) > max_refs or len(audio_refs) > max_refs or (len(refs) + len(video_refs) + len(audio_refs)) > max_refs:
+            raise MediaProviderError(f"{model['display']} takes at most {max_refs} references in total")
+        if _image_required(model) and not image_url and not refs and not video_refs and not audio_refs:
             raise MediaProviderError(f"{model['display']} needs a start image — pick one from the library")
         # Nous Portal's fal-queue allowlist is family t2v / i2v with a single
         # start image. Extra keys (end_image_url) 422 as unsupportedKeys;
@@ -1454,22 +1696,44 @@ class FalAdapter:
 
         using_refs = bool(supports.get("references") and refs and str(params.get("image_mode") or "references") != "keyframe")
         using_keyframes = bool(end_image_url and supports.get("keyframes"))
+        wants_r2v = (using_refs or bool(video_refs) or bool(audio_refs)) and str(params.get("image_mode") or "references") != "keyframe"
         start_key = model.get("image_param", "image_url")
         if portal:
-            still = image_url or (refs[0] if refs else None)
-            endpoint = model.get("image_endpoint") if still else model.get("text_endpoint")
-            if not endpoint:
-                raise MediaProviderError(f"{model['display']} needs a start image — pick one from the library")
-            if still:
-                payload[start_key] = still
-                image_url = still
-            using_refs = False
-            using_keyframes = False
-        elif using_refs and not using_keyframes:
+            if wants_r2v and model.get("reference_endpoint"):
+                # Managed route accepts refs endpoints now (verified 2026-12-16):
+                # single still image -> i2v start frame; any refs (images,
+                # videos, audio) -> the family's reference-to-video endpoint
+                # with reference_param / video_reference_param /
+                # audio_reference_param arrays.
+                endpoint = model.get("reference_endpoint")
+                if refs:
+                    payload[model.get("reference_param", "image_urls")] = refs
+                if video_refs:
+                    payload[model.get("video_reference_param", "video_urls")] = video_refs
+                if audio_refs:
+                    payload[model.get("audio_reference_param", "audio_urls")] = audio_refs
+                using_refs = False
+                using_keyframes = False
+            else:
+                still = image_url or (refs[0] if refs else None)
+                endpoint = model.get("image_endpoint") if still else model.get("text_endpoint")
+                if not endpoint:
+                    raise MediaProviderError(f"{model['display']} needs a start image — pick one from the library")
+                if still:
+                    payload[start_key] = still
+                    image_url = still
+                using_refs = False
+                using_keyframes = False
+        elif wants_r2v and not using_keyframes:
             endpoint = model.get("reference_endpoint")
             if not endpoint:
-                raise MediaProviderError(f"{model['display']} does not take reference images")
-            payload[model.get("reference_param", "image_urls")] = refs
+                raise MediaProviderError(f"{model['display']} does not take reference inputs")
+            if refs:
+                payload[model.get("reference_param", "image_urls")] = refs
+            if video_refs:
+                payload[model.get("video_reference_param", "video_urls")] = video_refs
+            if audio_refs:
+                payload[model.get("audio_reference_param", "audio_urls")] = audio_refs
         elif using_keyframes:
             endpoint = model.get("keyframe_endpoint") or model.get("image_endpoint")
             start_key = model.get("keyframe_start_param") or start_key
